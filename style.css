@@ -1614,3 +1614,19 @@ footer {
     .general-chapter-btn { font-size: 0.9rem; min-height: 40px; }
     .general-grid { gap: 7px; }
 }
+
+/* תמונת הרבי — גדולה ומלבנית, כמו בתניא */
+.rabbi-frame-outer, .rabbi-glow { border-radius: 32px; }
+.rabbi-frame {
+    width: 300px !important;
+    height: 356px !important;
+    border-radius: 22px;
+}
+.rabbi-frame img { object-position: center top; }
+@media (max-width: 600px) {
+    .rabbi-frame { width: 250px !important; height: 297px !important; }
+}
+@media (max-width: 480px) {
+    .rabbi-tribute { flex: 0 1 auto !important; }
+    .rabbi-frame { width: 230px !important; height: 273px !important; }
+}
