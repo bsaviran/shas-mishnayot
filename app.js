@@ -5,10 +5,12 @@
 //   tractates: [{k, name, seder, ch:[[משנה, ...], ...]}]
 //
 // קריאה יומית: 525 פרקים, 18 ליום לפי ימי החודש העברי — סיום כל המשניות בכל חודש.
-//   ימים א–כט: 18 פרקים; יום ל: שלושת הפרקים האחרונים.
-//   בחודש של 29 יום הם מצטרפים ליום כט (כמו בתהילים).
+//   החלוקה לפי טבלת "ח"י פרקים לימי החודש": 18 פרקים ביום, ו-19 בימים ה, יז, כט — סיום תמיד ביום כט.
+//   יום ל (בחודש מלא): יום השלמה — הפרקים שעוד לא סומנו באותו חודש.
 
 const PER_DAY = 18;
+const LONG_DAYS = [5, 17, 29];   // ימים של 19 פרקים
+const MAKEUP_DAY = 30;
 
 const masechetSelect = document.getElementById('masechetSelect');
 const perekSelect = document.getElementById('perekSelect');
@@ -26,6 +28,7 @@ let mode = 'general';      // 'general' — קריאה כללית, 'daily' — 1
 let current = -1;          // אינדקס הפרק הפתוח ב-CHAPTERS
 let lastGeneral = -1;      // הפרק האחרון שנפתח בקריאה הכללית
 let selectedDay = 0;       // היום שנבחר בלוח (1–30)
+let makeup = [];           // פרקי יום ההשלמה, כפי שהיו כשנפתח (כדי שפרק שסומן לא ייעלם מהרשימה)
 let viewSeder = 0;         // הסדר המוצג בקריאה הכללית
 
 // =====================
@@ -109,20 +112,28 @@ function yearGematria(y) {
 // =====================
 // חלוקה ל-18 פרקים ליום
 // =====================
-// טווח הפרקים של יום בחודש: [מ, עד) באינדקסים של CHAPTERS
-function dayRange(day) {
-    const last = day === todayHeb.len;
-    return [(day - 1) * PER_DAY, last ? CHAPTERS.length : day * PER_DAY];
+// הפרקים של יום בחודש, כאינדקסים של CHAPTERS
+function dayChapters(day) {
+    if (day === MAKEUP_DAY) return day === selectedDay ? makeup : unread();
+    const extra = d => LONG_DAYS.filter(x => x <= d).length;
+    const from = (day - 1) * PER_DAY + extra(day - 1), to = day * PER_DAY + extra(day);
+    return Array.from({ length: to - from }, (_, j) => from + j);
+}
+
+// כל הפרקים שלא סומנו החודש
+function unread() {
+    const set = getSet(dailyKey);
+    return CHAPTERS.map((_, i) => i).filter(i => !set.has(CHAPTERS[i].key));
 }
 
 // הפרקים של היום מקובצים לפי מסכת: [{t, idx:[...]}]
 function dayGroups(day) {
-    const [from, to] = dayRange(day), groups = [];
-    for (let i = from; i < to; i++) {
+    const groups = [];
+    dayChapters(day).forEach(i => {
         const last = groups[groups.length - 1];
         if (last && last.t === CHAPTERS[i].t) last.idx.push(i);
         else groups.push({ t: CHAPTERS[i].t, idx: [i] });
-    }
+    });
     return groups;
 }
 
@@ -141,6 +152,8 @@ function saveSet(key, set) {
     try { localStorage.setItem(key, JSON.stringify([...set])); } catch (e) {}
 }
 const activeKey = () => mode === 'daily' ? dailyKey : generalKey;
+
+const countList = (set, list) => list.filter(i => set.has(CHAPTERS[i].key)).length;
 
 function countRead(set, from, to) {
     let n = 0;
@@ -175,10 +188,7 @@ function switchTab(tab, fromTabButton) {
     else if (lastGeneral >= 0) openGeneral(lastGeneral, true);
     else {
         mode = 'general';
-        current = -1;
-        chapterContent.style.display = 'none';
-        emptyState.style.display = '';
-        refresh();
+        closeChapter();
     }
 }
 
@@ -244,16 +254,18 @@ function buildDaily() {
     showProgress('dailyProgress', set);
     grid.innerHTML = '';
     for (let day = 1; day <= todayHeb.len; day++) {
-        const [from, to] = dayRange(day), total = to - from, n = countRead(set, from, to);
+        const list = dayChapters(day), total = list.length, n = countList(set, list);
+        const isMakeup = day === MAKEUP_DAY, left = total - n;
         const isToday = day === todayHeb.d;
         const card = document.createElement('div');
         card.className = 'month-day-card' + (isToday ? ' today-month' : '')
-            + (day === selectedDay ? ' selected' : '') + (n === total ? ' complete' : '');
+            + (day === selectedDay ? ' selected' : '') + (left === 0 ? ' complete' : '');
         card.innerHTML = `
             ${isToday ? '<div class="today-month-badge">היום</div>' : ''}
             <div class="month-day-num" style="${isToday ? 'margin-top:14px' : ''}">${toGematria(day)}</div>
-            <div class="month-day-range">${chapterName(from)} –<br>${chapterName(to - 1)}</div>
-            ${n ? `<div class="month-done-progress has-progress">✓ ${n}/${total}</div>` : `<div class="month-day-count">${total} פרקים</div>`}
+            <div class="month-day-range">${isMakeup ? 'יום<br>השלמה' : `${chapterName(list[0])} –<br>${chapterName(list[total - 1])}`}</div>
+            ${isMakeup ? (left ? `<div class="month-day-count">נותרו ${left}</div>` : '<div class="month-done-progress has-progress">✓ הושלם</div>')
+                : n ? `<div class="month-done-progress has-progress">✓ ${n}/${total}</div>` : `<div class="month-day-count">${total} פרקים</div>`}
         `;
         card.onclick = () => selectDay(day);
         grid.appendChild(card);
@@ -265,12 +277,15 @@ function buildDayBar(set) {
     const bar = document.getElementById('dayBar');
     bar.classList.toggle('visible', selectedDay > 0);
     if (!selectedDay) return;
-    const [from, to] = dayRange(selectedDay), n = countRead(set, from, to);
+    const list = dayChapters(selectedDay), total = list.length, n = countList(set, list);
+    const isMakeup = selectedDay === MAKEUP_DAY;
     document.getElementById('dayBarTitle').textContent =
-        `${toGematria(selectedDay)} ${HEB.monthName(todayHeb.y, todayHeb.m)}${selectedDay === todayHeb.d ? ' · היום' : ''}`;
-    document.getElementById('dayBarSubtitle').textContent = n === to - from
-        ? `✓ כל ${n} הפרקים נקראו`
-        : n ? `${n} מתוך ${to - from} פרקים נקראו ✓` : `${to - from} פרקים לקריאה`;
+        `${toGematria(selectedDay)} ${HEB.monthName(todayHeb.y, todayHeb.m)}${isMakeup ? ' · יום השלמה' : ''}${selectedDay === todayHeb.d ? ' · היום' : ''}`;
+    document.getElementById('dayBarSubtitle').textContent =
+        isMakeup && n === total ? '✓ כל המשניות נקראו החודש, אין מה להשלים'
+        : n === total ? `✓ כל ${n} הפרקים נקראו`
+        : n ? `${n} מתוך ${total} פרקים נקראו ✓`
+        : `${total} פרקים ${isMakeup ? 'להשלמה' : 'לקריאה'}`;
     const wrap = document.getElementById('dayBarGroups');
     wrap.innerHTML = '';
     dayGroups(selectedDay).forEach(g => {
@@ -288,10 +303,11 @@ function buildDayBar(set) {
 function selectDay(day, noScroll) {
     if (!MISHNA) return;
     selectedDay = day;
-    const set = getSet(dailyKey), [from, to] = dayRange(day);
-    let i = from;
-    while (i < to && set.has(CHAPTERS[i].key)) i++;
-    openDaily(i < to ? i : from, true);
+    if (day === MAKEUP_DAY) makeup = unread();
+    const set = getSet(dailyKey), list = dayChapters(day);
+    const next = list.find(i => !set.has(CHAPTERS[i].key)) ?? list[0];
+    if (next !== undefined) openDaily(next, true);
+    else { mode = 'daily'; switchTab('daily'); closeChapter(); }   // יום השלמה, והכול כבר נקרא
     if (!noScroll) document.getElementById('dayBar').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
@@ -315,21 +331,28 @@ function openDaily(i, noScroll) {
     showChapter(i, noScroll);
 }
 
-// הטווח שבו אפשר לדפדף הקודם/הבא: ביומי — פרקי היום שנבחר; בכללי — כל הש"ס
-const navRange = () => mode === 'daily' ? dayRange(selectedDay) : [0, CHAPTERS.length];
+// הרשימה שבה אפשר לדפדף הקודם/הבא: ביומי — פרקי היום שנבחר; בכללי — כל הש"ס
+const navList = () => mode === 'daily' ? dayChapters(selectedDay) : CHAPTERS.map((_, i) => i);
+
+function closeChapter() {
+    current = -1;
+    chapterContent.style.display = 'none';
+    emptyState.style.display = '';
+    refresh();
+}
 
 function showChapter(i, noScroll) {
     current = i;
     if (mode === 'general') lastGeneral = i;
     const { t, n } = CHAPTERS[i], tr = MISHNA.tractates[t];
-    const [from, to] = navRange();
+    const list = navList(), pos = list.indexOf(i);
     perekTitle.textContent = `${tr.name} פרק ${toGematria(n)}`;
     chapterSubtitle.textContent = MISHNA.sedarim[tr.seder];
     perekBody.innerHTML = tr.ch[n - 1]
         .map((m, j) => `<p><span class="mishna-num">${toGematria(j + 1)}</span>${m}</p>`).join('');
-    chapterCounter.textContent = `${i - from + 1} / ${to - from}`;
-    document.getElementById('btnPrev').disabled = i <= from;
-    document.getElementById('btnNext').disabled = i >= to - 1;
+    chapterCounter.textContent = `${pos + 1} / ${list.length}`;
+    document.getElementById('btnPrev').disabled = pos <= 0;
+    document.getElementById('btnNext').disabled = pos >= list.length - 1;
     masechetSelect.value = t;
     fillPerekSelect(t, i);
 
@@ -344,8 +367,8 @@ function showChapter(i, noScroll) {
 }
 
 function navigate(dir) {
-    const [from, to] = navRange(), next = current + dir;
-    if (next >= from && next < to) showChapter(next);
+    const list = navList(), next = list[list.indexOf(current) + dir];
+    if (next !== undefined) showChapter(next);
 }
 
 function refresh() {
@@ -383,7 +406,8 @@ function clearGeneralReads() {
 function clearDailyReads() {
     if (!confirm('למחוק את כל סימוני הקריאה היומית של החודש?')) return;
     localStorage.removeItem(dailyKey);
-    refresh();
+    if (selectedDay === MAKEUP_DAY) selectDay(MAKEUP_DAY, true);
+    else refresh();
 }
 
 // =====================
